@@ -11,7 +11,7 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><div class="brand-icon">IA</div><span>IAgenda</span><span class="version-tag">2.0</span></div>
+    <div class="brand"><div class="brand-icon">IA</div><span>IAgenda</span><span class="version-tag">2.1</span></div>
     <div class="avatar">D</div>
   </header>
 
@@ -23,6 +23,8 @@
         <p class="muted">Vamos organizar sua rotina?</p>
       </div>
     </section>
+      <button type="button" id="enable-notifications" class="notification-button">Ativar notificações</button>
+    
 
     <section class="summary">
       <div>
@@ -103,6 +105,14 @@
       <select id="task-category"><option value="Estudo">Estudo</option><option value="Trabalho">Trabalho</option><option value="Prova">Prova</option><option value="Pessoal">Pessoal</option><option value="Outro">Outro</option></select>
       <label for="task-priority">Prioridade</label>
       <select id="task-priority"><option value="Normal">Normal</option><option value="Alta">Alta</option><option value="Urgente">Urgente</option></select>
+      <label for="task-reminder">Lembrete</label>
+      <select id="task-reminder">
+        <option value="none">Sem lembrete</option>
+        <option value="same_day">No dia, às 08:00</option>
+        <option value="day_before">Um dia antes, às 09:00</option>
+        <option value="before_start">30 minutos antes do início</option>
+      </select>
+      <p class="field-hint">O lembrete será enviado mesmo com o aplicativo fechado no Android. A opção de 30 minutos exige horário de início.</p>
       <button class="save-button" type="submit">Salvar atividade</button>
     </form>
   </div>

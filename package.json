@@ -1,7 +1,6 @@
-
 {
   "name": "iagenda",
-  "version": "1.0.0",
+  "version": "2.1.0",
   "private": true,
   "description": "Agenda inteligente",
   "scripts": {
@@ -9,9 +8,11 @@
   },
   "dependencies": {
     "@capacitor/core": "^8.0.0",
-    "@capacitor/android": "^8.0.0"
+    "@capacitor/android": "^8.0.0",
+    "@capacitor/local-notifications": "^8.0.0"
   },
   "devDependencies": {
-    "@capacitor/cli": "^8.0.0"
+    "@capacitor/cli": "^8.0.0",
+    "esbuild": "^0.25.0"
   }
 }

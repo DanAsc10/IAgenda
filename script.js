@@ -2,6 +2,8 @@ const $ = (id) => document.getElementById(id);
 
 // Mantém a mesma chave de armazenamento da versão 1.0 para preservar as tarefas existentes.
 let tasks = JSON.parse(localStorage.getItem("iagenda_tasks") || "[]");
+let LocalNotifications = null;
+const notificationTimers = new Map();
 const today = new Date();
 const todayKey = dateKey(today);
 let selectedDate = todayKey;
@@ -34,6 +36,145 @@ function formatDate(date) {
 
 function saveTasks() {
   localStorage.setItem("iagenda_tasks", JSON.stringify(tasks));
+}
+
+
+function notificationId(task) {
+  let hash = 0;
+  const value = String(task.id);
+  for (let i = 0; i < value.length; i++) hash = ((hash << 5) - hash + value.charCodeAt(i)) | 0;
+  return Math.abs(hash % 2147483647) || 1;
+}
+
+async function getNativeNotifications() {
+  if (!window.Capacitor || window.Capacitor.getPlatform() === "web") return null;
+  if (!LocalNotifications) {
+    const module = await import("@capacitor/local-notifications");
+    LocalNotifications = module.LocalNotifications;
+  }
+  return LocalNotifications;
+}
+
+async function notificationPermissionGranted() {
+  try {
+    const native = await getNativeNotifications();
+    if (native) return (await native.checkPermissions()).display === "granted";
+    return "Notification" in window && Notification.permission === "granted";
+  } catch (error) {
+    console.error("Não foi possível verificar as notificações:", error);
+    return false;
+  }
+}
+
+async function requestNotificationPermission() {
+  try {
+    const native = await getNativeNotifications();
+    if (native) {
+      let permission = await native.checkPermissions();
+      if (permission.display !== "granted") permission = await native.requestPermissions();
+      return permission.display === "granted";
+    }
+    if (!("Notification" in window)) {
+      alert("Este navegador não oferece suporte a notificações.");
+      return false;
+    }
+    if (Notification.permission === "granted") return true;
+    return await Notification.requestPermission() === "granted";
+  } catch (error) {
+    console.error("Erro ao solicitar permissão:", error);
+    alert("Não foi possível ativar as notificações neste dispositivo.");
+    return false;
+  }
+}
+
+function getReminderDate(task) {
+  if (!task.reminder || task.reminder === "none") return null;
+  const date = parseDate(task.date);
+  if (task.reminder === "day_before") {
+    date.setDate(date.getDate() - 1);
+    date.setHours(9, 0, 0, 0);
+  } else if (task.reminder === "same_day") {
+    date.setHours(8, 0, 0, 0);
+  } else if (task.reminder === "before_start" && task.startTime) {
+    const [hours, minutes] = task.startTime.split(":").map(Number);
+    date.setHours(hours, minutes - 30, 0, 0);
+  } else {
+    return null;
+  }
+  return date;
+}
+
+function scheduleBrowserNotification(task, reminderDate) {
+  const id = notificationId(task);
+  const oldTimer = notificationTimers.get(id);
+  if (oldTimer) clearTimeout(oldTimer);
+  const notifyWhenDue = () => {
+    const remaining = reminderDate.getTime() - Date.now();
+    if (remaining > 0) {
+      notificationTimers.set(id, setTimeout(notifyWhenDue, Math.min(remaining, 2147480000)));
+      return;
+    }
+    if (Notification.permission === "granted") {
+      new Notification("Lembrete do IAgenda", {
+        body: `${task.title} — prazo ${formatDate(parseDate(task.date))}.`,
+        tag: `iagenda-${id}`
+      });
+    }
+    notificationTimers.delete(id);
+  };
+  notifyWhenDue();
+}
+
+async function cancelReminder(task) {
+  const id = notificationId(task);
+  const timer = notificationTimers.get(id);
+  if (timer) clearTimeout(timer);
+  notificationTimers.delete(id);
+  try {
+    const native = await getNativeNotifications();
+    if (native) await native.cancel({ notifications: [{ id }] });
+  } catch (error) {
+    console.warn("Não foi possível cancelar o lembrete:", error);
+  }
+}
+
+async function scheduleReminder(task, askPermission = true) {
+  if (!task.reminder || task.reminder === "none" || task.completed) return true;
+  const reminderDate = getReminderDate(task);
+  if (!reminderDate || reminderDate.getTime() <= Date.now()) return false;
+  const permitted = askPermission ? await requestNotificationPermission() : await notificationPermissionGranted();
+  if (!permitted) return false;
+  const id = notificationId(task);
+  const body = `${task.title} — prazo ${formatDate(parseDate(task.date))}.`;
+  try {
+    const native = await getNativeNotifications();
+    if (native) {
+      await native.cancel({ notifications: [{ id }] });
+      await native.schedule({ notifications: [{
+        id, title: "Lembrete do IAgenda", body,
+        schedule: { at: reminderDate, allowWhileIdle: true },
+        extra: { taskId: task.id }
+      }] });
+    } else {
+      scheduleBrowserNotification(task, reminderDate);
+    }
+    return true;
+  } catch (error) {
+    console.error("Erro ao programar lembrete:", error);
+    return false;
+  }
+}
+
+async function restoreReminders() {
+  for (const task of tasks) {
+    if (task.reminder && task.reminder !== "none" && !task.completed) await scheduleReminder(task, false);
+  }
+}
+
+async function updateNotificationButton() {
+  const button = $("enable-notifications");
+  if (button) button.textContent = await notificationPermissionGranted()
+    ? "Notificações ativadas" : "Ativar notificações";
 }
 
 function taskTimeLabel(task) {
@@ -92,6 +233,8 @@ function createTaskCard(task) {
   checkbox.setAttribute("aria-label", "Concluir atividade");
   checkbox.addEventListener("change", () => {
     task.completed = checkbox.checked;
+    if (task.completed) cancelReminder(task);
+    else scheduleReminder(task);
     saveTasks();
     renderAll();
   });
@@ -117,6 +260,7 @@ function createTaskCard(task) {
   remove.addEventListener("click", () => {
     if (confirm("Deseja excluir esta atividade?")) {
       tasks = tasks.filter(item => item.id !== task.id);
+      cancelReminder(task);
       saveTasks();
       renderAll();
     }
@@ -232,6 +376,17 @@ function showView(view) {
   }
 }
 
+$("enable-notifications").addEventListener("click", async () => {
+  const granted = await requestNotificationPermission();
+  await updateNotificationButton();
+  if (granted) {
+    await restoreReminders();
+    alert("Notificações ativadas. Os lembretes poderão ser recebidos no Android mesmo com o aplicativo fechado.");
+  } else {
+    alert("A permissão não foi concedida. Ative as notificações nas configurações do dispositivo.");
+  }
+});
+
 $("open-form").addEventListener("click", openModal);
 $("calendar-add").addEventListener("click", openModal);
 $("close-form").addEventListener("click", closeModal);
@@ -272,6 +427,7 @@ $("task-form").addEventListener("submit", event => {
     endTime,
     category: $("task-category").value,
     priority: $("task-priority").value,
+    reminder: $("task-reminder").value,
     completed: false
   });
 
@@ -280,6 +436,12 @@ $("task-form").addEventListener("submit", event => {
   saveTasks();
   closeModal();
   renderAll();
+  const savedTask = tasks[tasks.length - 1];
+  if (savedTask.reminder !== "none") {
+    scheduleReminder(savedTask).then(success => {
+      if (!success) alert("A atividade foi salva, mas o lembrete não foi programado. Verifique a permissão e se o horário ainda está no futuro.");
+    });
+  }
 });
 
 $("today-date").textContent = today.toLocaleDateString("pt-BR", {
@@ -287,6 +449,8 @@ $("today-date").textContent = today.toLocaleDateString("pt-BR", {
 });
 
 renderAll();
+restoreReminders();
+updateNotificationButton();
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {

@@ -1,4 +1,3 @@
-
 :root {
   --primary: #7257e8;
   --primary-light: #eeeaff;
@@ -543,3 +542,13 @@ button, input, select {
   .calendar-blank { min-height: 49px; }
   .time-fields { grid-template-columns: 1fr; gap: 0; }
 }
+
+
+/* Notificações e lembretes — versão 2.1 */
+.notification-button {
+  width: 100%; margin-top: 14px; padding: 12px 15px;
+  border: 1px solid var(--primary); border-radius: 12px;
+  background: var(--surface); color: var(--primary);
+  font-weight: bold; cursor: pointer;
+}
+.notification-button:active { opacity: .8; }
