@@ -178,7 +178,35 @@ function renderCalendar() {
   fill($("calendar-task-list"), tasksOn(selectedDate).map(t => createCard(t, selectedDate)), "Nenhuma atividade neste dia.");
 }
 
-function render() { renderHome(); renderCalendar(); }
+function renderPending() {
+  const open = [];
+  sortTasks(tasks).forEach(task => {
+    let key = task.date;
+    if (task.repeat) {
+      let day = parseDate(task.date > todayKey ? task.date : todayKey);
+      while (!occursOn(task, dateKey(day)) || isDone(task, dateKey(day))) day = addDays(day, 1);
+      key = dateKey(day);
+    } else if (task.completed) return;
+    open.push({ task, key });
+  });
+  open.sort((a, b) => a.key.localeCompare(b.key));
+
+  const tomorrow = dateKey(addDays(parseDate(todayKey), 1));
+  const nodes = [];
+  let last = "";
+  open.forEach(({ task, key }) => {
+    const late = key < todayKey;
+    const label = late ? "Atrasadas" : key === todayKey ? "Hoje" : key === tomorrow ? "Amanhã"
+      : parseDate(key).toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+    if (label !== last) nodes.push(el("h3", { className: `group-title${late ? " late" : ""}`, textContent: label }));
+    last = label;
+    nodes.push(createCard(task, key, late));
+  });
+  $("pending-count").textContent = open.length;
+  fill($("pending-list"), nodes, "Tudo em dia. Nenhuma atividade pendente.");
+}
+
+function render() { renderHome(); renderCalendar(); renderPending(); }
 
 function openModal(task) {
   $("task-form").reset();
@@ -230,6 +258,7 @@ document.querySelectorAll("[data-status]").forEach(b => b.onclick = () => {
 document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => {
   $("home-view").hidden = b.dataset.view !== "home";
   $("calendar-view").hidden = b.dataset.view !== "calendar";
+  $("pending-view").hidden = b.dataset.view !== "pending";
   document.querySelectorAll("[data-view]").forEach(x => x.classList.toggle("active", x === b));
 });
 $("prev-week").onclick = () => selectDay(dateKey(addDays(parseDate(selectedDate), -7)));

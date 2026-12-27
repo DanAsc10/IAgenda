@@ -36,6 +36,11 @@
       <div id="task-list"></div>
     </div>
 
+    <section id="pending-view" hidden>
+      <div class="section-heading"><h2>Pendentes</h2><span class="muted" id="pending-count"></span></div>
+      <div id="pending-list"></div>
+    </section>
+
     <section id="calendar-view" class="calendar-view" hidden>
       <div class="month-controls">
         <button type="button" class="month-arrow" id="prev-month" aria-label="Mês anterior">‹</button>
@@ -57,7 +62,8 @@
   <nav class="bottom-nav" aria-label="Navegação principal">
     <button class="nav-item active" data-view="home"><span>⌂</span><small>Início</small></button>
     <button class="nav-item" data-view="calendar"><span>▦</span><small>Agenda</small></button>
-    </nav>
+      <button class="nav-item" data-view="pending"><span>☑</span><small>Pendentes</small></button>
+  </nav>
   <button type="button" class="fab" id="open-form" aria-label="Adicionar atividade">+</button>
 
   <div class="modal" id="task-modal">

@@ -576,3 +576,5 @@ body { padding-bottom: 150px; }
 .task-side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 .icon-button { background: none; border: 0; color: var(--muted); font-size: 20px; padding: 6px 8px; }
 .fab { position: fixed; right: 20px; bottom: 86px; width: 58px; height: 58px; border-radius: 50%; border: 0; background: var(--primary); color: white; font-size: 30px; box-shadow: 0 6px 18px #0004; z-index: 5; }
+.group-title { font-size: 14px; margin: 20px 0 10px; text-transform: capitalize; }
+.group-title.late { color: #e05252; }
