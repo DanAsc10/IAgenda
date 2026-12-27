@@ -11,61 +11,32 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><div class="brand-icon">IA</div><span>IAgenda</span><span class="version-tag">2.1</span></div>
-    <div class="avatar">D</div>
+    <div class="brand"><div class="brand-icon">IA</div><span>IAgenda</span></div>
+    <button type="button" class="month-arrow" id="theme-toggle" aria-label="Alternar tema"></button>
   </header>
 
   <main class="container">
-    <section class="welcome">
-      <div>
-        <p class="muted" id="today-date"></p>
-        <h1>Olá! 👋</h1>
-        <p class="muted">Vamos organizar sua rotina?</p>
-      </div>
-    </section>
-      <button type="button" id="enable-notifications" class="notification-button">Ativar notificações</button>
-    
-
-    <section class="summary">
-      <div>
-        <p class="summary-label">Suas atividades</p>
-        <h2 id="total-count">0</h2>
-        <p class="summary-small">Atividades cadastradas</p>
-      </div>
-      <div class="summary-icon">📋</div>
-    </section>
-
-    <section class="progress-section">
-      <div class="section-heading"><h2>Seu progresso</h2><span id="progress-percent">0%</span></div>
-      <div class="progress-track"><div id="progress-bar"></div></div>
-      <p class="muted small" id="progress-text">Vamos começar!</p>
-    </section>
+    <p class="muted today" id="today-date"></p>
 
     <div id="home-view">
-      <section class="week-section">
-        <div class="section-heading"><h2>Minha semana</h2><span class="week-label" id="week-label"></span></div>
-        <div class="week-days" id="week-days"></div>
+      <div class="section-heading"><button type="button" class="month-arrow" id="prev-week" aria-label="Semana anterior">‹</button><span class="week-label" id="week-label"></span><button type="button" class="month-arrow" id="next-week" aria-label="Próxima semana">›</button></div>
+      <div class="week-days" id="week-days"></div>
+      <section class="progress-section">
+        <div class="section-heading"><h2 id="selected-day-title"></h2><span id="progress-percent"></span></div>
+        <div class="progress-track"><div id="progress-bar"></div></div>
+        <p class="muted small" id="progress-text"></p>
       </section>
-
-      <section class="tasks-section">
-        <div class="section-heading">
-          <div><h2 id="selected-day-title">Atividades</h2><p class="muted small">O que você precisa fazer?</p></div>
-          <button class="add-button" id="open-form">+ Adicionar</button>
-        </div>
-        <div id="task-list"></div>
-      </section>
-
-      <section class="assistant-card">
-        <div class="assistant-icon">✦</div>
-        <div><h3>Assistente inteligente</h3><p>O assistente com IA chegará na versão 3.0.</p><span class="coming-soon">PLANEJADO PARA A VERSÃO 3.0</span></div>
-      </section>
+      <input id="search" class="control" type="search" placeholder="Buscar atividades" aria-label="Buscar atividades">
+      <div class="filters">
+        <button type="button" class="chip active" data-status="all">Todas</button>
+        <button type="button" class="chip" data-status="open">Pendentes</button>
+        <button type="button" class="chip" data-status="done">Feitas</button>
+        <select id="filter-category" class="chip" aria-label="Categoria"><option value="">Categorias</option><option>Estudo</option><option>Trabalho</option><option>Prova</option><option>Pessoal</option><option>Outro</option></select>
+      </div>
+      <div id="task-list"></div>
     </div>
 
     <section id="calendar-view" class="calendar-view" hidden>
-      <div class="section-heading calendar-heading">
-        <div><h2>Calendário mensal</h2><p class="muted small">Selecione um dia para ver suas atividades.</p></div>
-        <button class="add-button" id="calendar-add">+ Adicionar</button>
-      </div>
       <div class="month-controls">
         <button type="button" class="month-arrow" id="prev-month" aria-label="Mês anterior">‹</button>
         <h2 id="month-title"></h2>
@@ -86,12 +57,12 @@
   <nav class="bottom-nav" aria-label="Navegação principal">
     <button class="nav-item active" data-view="home"><span>⌂</span><small>Início</small></button>
     <button class="nav-item" data-view="calendar"><span>▦</span><small>Agenda</small></button>
-    <button class="nav-item" data-view="assistant"><span>✦</span><small>Assistente</small></button>
-  </nav>
+    </nav>
+  <button type="button" class="fab" id="open-form" aria-label="Adicionar atividade">+</button>
 
   <div class="modal" id="task-modal">
     <form class="modal-content" id="task-form">
-      <div class="modal-heading"><h2>Nova atividade</h2><button type="button" id="close-form" class="close-button" aria-label="Fechar">✕</button></div>
+      <div class="modal-heading"><h2 id="modal-title">Nova atividade</h2><button type="button" id="close-form" class="close-button" aria-label="Fechar">✕</button></div>
       <label for="task-title">Nome da atividade</label>
       <input id="task-title" type="text" placeholder="Ex.: Estudar para química" required maxlength="80">
       <label for="task-date">Data</label>
@@ -113,6 +84,10 @@
         <option value="before_start">30 minutos antes do início</option>
       </select>
       <p class="field-hint">O lembrete será enviado mesmo com o aplicativo fechado no Android. A opção de 30 minutos exige horário de início.</p>
+      <label for="task-repeat">Repetir</label>
+      <select id="task-repeat"><option value="">Não repetir</option><option value="daily">Todo dia</option><option value="weekly">Toda semana</option><option value="monthly">Todo mês</option></select>
+      <label for="task-subtasks">Subtarefas (uma por linha)</label>
+      <textarea id="task-subtasks" rows="3"></textarea>
       <button class="save-button" type="submit">Salvar atividade</button>
     </form>
   </div>

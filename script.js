@@ -1,6 +1,10 @@
-const $ = (id) => document.getElementById(id);
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...kids);
+  return node;
+};
 
-// Mantém a mesma chave de armazenamento da versão 1.0 para preservar as tarefas existentes.
 let tasks = [];
 const saved = localStorage.getItem("iagenda_tasks");
 try {
@@ -8,499 +12,247 @@ try {
   if (!Array.isArray(data)) throw new Error("Formato inválido");
   tasks = data;
 } catch (error) {
-  // Guarda uma cópia antes que um novo salvamento substitua os dados.
   localStorage.setItem("iagenda_tasks_backup", saved);
   console.error("Não foi possível ler as tarefas:", error);
 }
-let editingId = null;
-let LocalNotifications = null;
-const notificationTimers = new Map();
-const today = new Date();
-const todayKey = dateKey(today);
-let selectedDate = todayKey;
-let monthCursor = new Date(today.getFullYear(), today.getMonth(), 1);
-const weekNames = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 
 function dateKey(date) {
-  const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, "0");
   const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  return `${date.getFullYear()}-${m}-${d}`;
 }
-
 function parseDate(key) {
-  const [year, month, day] = key.split("-").map(Number);
-  return new Date(year, month - 1, day);
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(y, m - 1, d);
 }
-
-function getMonday(date) {
-  const result = new Date(date);
-  const day = result.getDay();
-  result.setDate(result.getDate() - (day === 0 ? 6 : day - 1));
-  result.setHours(0, 0, 0, 0);
-  return result;
+function addDays(date, n) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + n);
 }
+const formatDate = date => date.toLocaleDateString("pt-BR", { day: "numeric", month: "long" });
+const todayKey = dateKey(new Date());
+let selectedDate = todayKey;
+let monthCursor = parseDate(todayKey);
+monthCursor.setDate(1);
+let editingId = null;
+let status = "all";
 
-function formatDate(date) {
-  return date.toLocaleDateString("pt-BR", { day: "numeric", month: "long" });
+const save = () => localStorage.setItem("iagenda_tasks", JSON.stringify(tasks));
+
+// Repetições
+function occursOn(task, key) {
+  if (!task.repeat) return task.date === key;
+  if (key < task.date) return false;
+  const start = parseDate(task.date), day = parseDate(key);
+  if (task.repeat === "daily") return true;
+  if (task.repeat === "weekly") return start.getDay() === day.getDay();
+  return start.getDate() === day.getDate();
 }
-
-function saveTasks() {
-  localStorage.setItem("iagenda_tasks", JSON.stringify(tasks));
+function nextDate(task) {
+  if (!task.repeat) return task.date;
+  let day = parseDate(task.date > todayKey ? task.date : todayKey);
+  while (!occursOn(task, dateKey(day))) day = addDays(day, 1);
+  return dateKey(day);
 }
-
-
-function notificationId(task) {
-  let hash = 0;
-  const value = String(task.id);
-  for (let i = 0; i < value.length; i++) hash = ((hash << 5) - hash + value.charCodeAt(i)) | 0;
-  return Math.abs(hash % 2147483647) || 1;
-}
-
-async function getNativeNotifications() {
-  if (!window.Capacitor || window.Capacitor.getPlatform() === "web") return null;
-  if (!LocalNotifications) {
-    const module = await import("@capacitor/local-notifications");
-    LocalNotifications = module.LocalNotifications;
+const isDone = (task, key) => task.repeat ? (task.doneDates || []).includes(key) : Boolean(task.completed);
+function setDone(task, key, done) {
+  if (!task.repeat) task.completed = done;
+  else {
+    task.doneDates = (task.doneDates || []).filter(d => d !== key);
+    if (done) task.doneDates.push(key);
   }
-  return LocalNotifications;
-}
-
-async function notificationPermissionGranted() {
-  try {
-    const native = await getNativeNotifications();
-    if (native) return (await native.checkPermissions()).display === "granted";
-    return "Notification" in window && Notification.permission === "granted";
-  } catch (error) {
-    console.error("Não foi possível verificar as notificações:", error);
-    return false;
-  }
-}
-
-async function requestNotificationPermission() {
-  try {
-    const native = await getNativeNotifications();
-    if (native) {
-      let permission = await native.checkPermissions();
-      if (permission.display !== "granted") permission = await native.requestPermissions();
-      return permission.display === "granted";
-    }
-    if (!("Notification" in window)) {
-      alert("Este navegador não oferece suporte a notificações.");
-      return false;
-    }
-    if (Notification.permission === "granted") return true;
-    return await Notification.requestPermission() === "granted";
-  } catch (error) {
-    console.error("Erro ao solicitar permissão:", error);
-    alert("Não foi possível ativar as notificações neste dispositivo.");
-    return false;
-  }
-}
-
-function getReminderDate(task) {
-  if (!task.reminder || task.reminder === "none") return null;
-  const date = parseDate(task.date);
-  if (task.reminder === "day_before") {
-    date.setDate(date.getDate() - 1);
-    date.setHours(9, 0, 0, 0);
-  } else if (task.reminder === "same_day") {
-    date.setHours(8, 0, 0, 0);
-  } else if (task.reminder === "before_start" && task.startTime) {
-    const [hours, minutes] = task.startTime.split(":").map(Number);
-    date.setHours(hours, minutes - 30, 0, 0);
-  } else {
-    return null;
-  }
-  return date;
-}
-
-function scheduleBrowserNotification(task, reminderDate) {
-  const id = notificationId(task);
-  const oldTimer = notificationTimers.get(id);
-  if (oldTimer) clearTimeout(oldTimer);
-  const notifyWhenDue = () => {
-    const remaining = reminderDate.getTime() - Date.now();
-    if (remaining > 0) {
-      notificationTimers.set(id, setTimeout(notifyWhenDue, Math.min(remaining, 2147480000)));
-      return;
-    }
-    if (Notification.permission === "granted") {
-      new Notification("Lembrete do IAgenda", {
-        body: `${task.title} — prazo ${formatDate(parseDate(task.date))}.`,
-        tag: `iagenda-${id}`
-      });
-    }
-    notificationTimers.delete(id);
-  };
-  notifyWhenDue();
-}
-
-async function cancelReminder(task) {
-  const id = notificationId(task);
-  const timer = notificationTimers.get(id);
-  if (timer) clearTimeout(timer);
-  notificationTimers.delete(id);
-  try {
-    const native = await getNativeNotifications();
-    if (native) await native.cancel({ notifications: [{ id }] });
-  } catch (error) {
-    console.warn("Não foi possível cancelar o lembrete:", error);
-  }
-}
-
-async function scheduleReminder(task, askPermission = true) {
-  if (!task.reminder || task.reminder === "none" || task.completed) return true;
-  const reminderDate = getReminderDate(task);
-  if (!reminderDate || reminderDate.getTime() <= Date.now()) return false;
-  const permitted = askPermission ? await requestNotificationPermission() : await notificationPermissionGranted();
-  if (!permitted) return false;
-  const id = notificationId(task);
-  const body = `${task.title} — prazo ${formatDate(parseDate(task.date))}.`;
-  try {
-    const native = await getNativeNotifications();
-    if (native) {
-      await native.cancel({ notifications: [{ id }] });
-      await native.schedule({ notifications: [{
-        id, title: "Lembrete do IAgenda", body,
-        schedule: { at: reminderDate, allowWhileIdle: true },
-        extra: { taskId: task.id }
-      }] });
-    } else {
-      scheduleBrowserNotification(task, reminderDate);
-    }
-    return true;
-  } catch (error) {
-    console.error("Erro ao programar lembrete:", error);
-    return false;
-  }
-}
-
-async function restoreReminders() {
-  for (const task of tasks) {
-    if (task.reminder && task.reminder !== "none" && !task.completed) await scheduleReminder(task, false);
-  }
-}
-
-async function updateNotificationButton() {
-  const button = $("enable-notifications");
-  if (button) button.textContent = await notificationPermissionGranted()
-    ? "Notificações ativadas" : "Ativar notificações";
-}
-
-function taskTimeLabel(task) {
-  const start = task.startTime || "";
-  const end = task.endTime || "";
-  if (start && end) return `${start} às ${end}`;
-  if (start) return `A partir de ${start}`;
-  if (end) return `Até ${end}`;
-  return "";
 }
 
 function sortTasks(list) {
-  const priorityOrder = { Urgente: 0, Alta: 1, Normal: 2 };
-  return [...list].sort((a, b) => {
-    const aTime = a.startTime || a.endTime || "99:99";
-    const bTime = b.startTime || b.endTime || "99:99";
-    if (aTime !== bTime) return aTime.localeCompare(bTime);
-    return (priorityOrder[a.priority] ?? 2) - (priorityOrder[b.priority] ?? 2);
-  });
+  const order = { Urgente: 0, Alta: 1, Normal: 2 };
+  const time = t => t.startTime || t.endTime || "99:99";
+  return [...list].sort((a, b) => time(a).localeCompare(time(b)) || (order[a.priority] ?? 2) - (order[b.priority] ?? 2));
 }
+const tasksOn = key => sortTasks(tasks.filter(t => occursOn(t, key)));
 
-function renderWeek() {
-  const container = $("week-days");
-  container.innerHTML = "";
-  const weekStart = getMonday(parseDate(selectedDate));
-  $("week-label").textContent = `${formatDate(weekStart)} – ${formatDate(new Date(weekStart.getTime() + 6 * 86400000))}`;
+function createCard(task, key, showDate) {
+  const check = el("input", { type: "checkbox", className: "task-check", checked: isDone(task, key), ariaLabel: "Concluir atividade" });
+  check.onchange = () => { setDone(task, key, check.checked); save(); render(); };
 
-  for (let i = 0; i < 7; i++) {
-    const date = new Date(weekStart);
-    date.setDate(weekStart.getDate() + i);
-    const key = dateKey(date);
-    const button = document.createElement("button");
-    button.className = "day";
-    button.type = "button";
-    if (key === selectedDate) button.classList.add("selected");
-    if (key === todayKey) button.classList.add("today");
-    button.innerHTML = `<span>${weekNames[date.getDay()]}</span><strong>${date.getDate()}</strong>`;
-    button.addEventListener("click", () => {
-      selectedDate = key;
-      renderWeek();
-      renderTasksInto("task-list", selectedDate, "selected-day-title");
-    });
-    container.appendChild(button);
-  }
-}
+  const { startTime: s, endTime: e } = task;
+  const details = [
+    showDate && formatDate(parseDate(key)),
+    task.category,
+    s && e ? `${s} às ${e}` : s ? `A partir de ${s}` : e ? `Até ${e}` : "",
+    task.repeat && "↻ Repete"
+  ].filter(Boolean).join(" • ");
+  const info = el("div", { className: "task-info" },
+    el("h3", { textContent: task.title }),
+    el("p", { textContent: details }));
 
-function createTaskCard(task) {
-  const card = document.createElement("div");
-  card.className = "task-card";
-  if (task.completed) card.classList.add("completed");
-
-  const checkbox = document.createElement("input");
-  checkbox.type = "checkbox";
-  checkbox.className = "task-check";
-  checkbox.checked = Boolean(task.completed);
-  checkbox.setAttribute("aria-label", "Concluir atividade");
-  checkbox.addEventListener("change", () => {
-    task.completed = checkbox.checked;
-    if (task.completed) cancelReminder(task);
-    else scheduleReminder(task);
-    saveTasks();
-    renderAll();
+  const subKey = task.repeat ? key : "once";
+  (task.subtasks || []).forEach(text => {
+    const done = task.subDone?.[subKey] || [];
+    const box = el("input", { type: "checkbox", checked: done.includes(text) });
+    box.onchange = () => {
+      task.subDone = task.subDone || {};
+      task.subDone[subKey] = box.checked ? [...done, text] : done.filter(x => x !== text);
+      save(); render();
+    };
+    info.append(el("label", { className: "subtask" }, box, el("span", { textContent: text })));
   });
 
-  const info = document.createElement("div");
-  info.className = "task-info";
-  const title = document.createElement("h3");
-  title.textContent = task.title;
-  const details = document.createElement("p");
-  const time = taskTimeLabel(task);
-  details.textContent = time ? `${task.category} • ${time}` : task.category;
-  info.append(title, details);
+  const edit = el("button", { type: "button", className: "icon-button", textContent: "✎", ariaLabel: "Editar atividade" });
+  edit.onclick = () => openModal(task);
+  const remove = el("button", { type: "button", className: "icon-button", textContent: "×", ariaLabel: "Excluir atividade" });
+  remove.onclick = () => {
+    if (!confirm(task.repeat ? "Excluir esta atividade e todas as repetições?" : "Deseja excluir esta atividade?")) return;
+    tasks = tasks.filter(t => t.id !== task.id);
+    save(); render();
+  };
 
-  const priority = document.createElement("span");
-  priority.className = `priority ${task.priority}`;
-  priority.textContent = task.priority;
-
-  const remove = document.createElement("button");
-  remove.className = "delete-button";
-  remove.type = "button";
-  remove.textContent = "×";
-  remove.setAttribute("aria-label", "Excluir atividade");
-  remove.addEventListener("click", () => {
-    if (confirm("Deseja excluir esta atividade?")) {
-      tasks = tasks.filter(item => item.id !== task.id);
-      cancelReminder(task);
-      saveTasks();
-      renderAll();
-    }
-  });
-
-  const edit = document.createElement("button");
-  edit.className = "delete-button";
-  edit.type = "button";
-  edit.textContent = "✎";
-  edit.setAttribute("aria-label", "Editar atividade");
-  edit.addEventListener("click", () => editTask(task));
-
-  card.append(checkbox, info, priority, edit, remove);
-  return card;
+  return el("div", { className: `task-card ${task.priority}${isDone(task, key) ? " completed" : ""}` },
+    check, info,
+    el("div", { className: "task-side" },
+      el("span", { className: `priority ${task.priority}`, textContent: task.priority }),
+      el("div", {}, edit, remove)));
 }
 
-function renderTasksInto(containerId, date, titleId) {
-  const container = $(containerId);
-  const dayDate = parseDate(date);
-  if (titleId) {
-    $(titleId).textContent = date === todayKey ? "Atividades de hoje" : `Atividades de ${formatDate(dayDate)}`;
-  }
-  const dayTasks = sortTasks(tasks.filter(task => task.date === date));
-  container.innerHTML = "";
-
-  if (dayTasks.length === 0) {
-    container.innerHTML = `<div class="empty-state"><div>📅</div><p>Nenhuma atividade neste dia.</p><p>Toque em "+ Adicionar" para começar.</p></div>`;
-  } else {
-    dayTasks.forEach(task => container.appendChild(createTaskCard(task)));
-  }
-  updateProgress();
+function fill(container, cards, message) {
+  container.replaceChildren(...(cards.length ? cards : [el("div", { className: "empty-state", textContent: message })]));
 }
 
-function renderTasks() {
-  renderTasksInto("task-list", selectedDate, "selected-day-title");
+function selectDay(key) {
+  selectedDate = key;
+  monthCursor = parseDate(key);
+  monthCursor.setDate(1);
+  render();
+}
+
+function renderHome() {
+  const day = parseDate(selectedDate);
+  const monday = addDays(day, -((day.getDay() + 6) % 7));
+  $("week-label").textContent = `${formatDate(monday)} – ${formatDate(addDays(monday, 6))}`;
+  $("week-days").replaceChildren(...[0, 1, 2, 3, 4, 5, 6].map(i => {
+    const date = addDays(monday, i), key = dateKey(date);
+    const button = el("button", { type: "button", className: `day${key === selectedDate ? " selected" : ""}${key === todayKey ? " today" : ""}` },
+      el("span", { textContent: ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"][date.getDay()] }),
+      el("strong", { textContent: date.getDate() }));
+    button.onclick = () => selectDay(key);
+    return button;
+  }));
+
+  const all = tasksOn(selectedDate);
+  const done = all.filter(t => isDone(t, selectedDate)).length;
+  const percent = all.length ? Math.round(done / all.length * 100) : 0;
+  $("progress-percent").textContent = `${percent}%`;
+  $("progress-bar").style.width = `${percent}%`;
+  $("progress-text").textContent = all.length ? `${done} de ${all.length} concluídas neste dia` : "Nada planejado para este dia";
+
+  const query = $("search").value.trim().toLowerCase();
+  const category = $("filter-category").value;
+  const source = query
+    ? tasks.filter(t => [t.title, ...(t.subtasks || [])].join(" ").toLowerCase().includes(query))
+        .map(t => [t, nextDate(t)]).sort((a, b) => a[1].localeCompare(b[1]))
+    : all.map(t => [t, selectedDate]);
+  const list = source.filter(([t, key]) =>
+    (!category || t.category === category) &&
+    (status === "all" || isDone(t, key) === (status === "done")));
+
+  $("selected-day-title").textContent = query ? "Resultados da busca"
+    : selectedDate === todayKey ? "Hoje" : formatDate(day);
+  fill($("task-list"), list.map(([t, key]) => createCard(t, key, Boolean(query))),
+    query || category || status !== "all" ? "Nenhuma atividade encontrada." : 'Dia livre. Toque em "+" para adicionar.');
 }
 
 function renderCalendar() {
-  const year = monthCursor.getFullYear();
-  const month = monthCursor.getMonth();
+  const year = monthCursor.getFullYear(), month = monthCursor.getMonth();
   $("month-title").textContent = monthCursor.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
-  const firstDay = new Date(year, month, 1);
-  const offset = (firstDay.getDay() + 6) % 7; // Semana começa na segunda-feira.
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const grid = $("calendar-days");
-  grid.innerHTML = "";
-
-  for (let i = 0; i < offset; i++) {
-    const blank = document.createElement("div");
-    blank.className = "calendar-blank";
-    grid.appendChild(blank);
+  const cells = [];
+  for (let i = (monthCursor.getDay() + 6) % 7; i > 0; i--) cells.push(el("div"));
+  for (let d = 1; d <= new Date(year, month + 1, 0).getDate(); d++) {
+    const key = dateKey(new Date(year, month, d)), count = tasksOn(key).length;
+    const button = el("button", { type: "button", ariaLabel: `Dia ${d}, ${count} atividades`,
+        className: `calendar-day${key === selectedDate ? " selected" : ""}${key === todayKey ? " today" : ""}` },
+      el("span", { textContent: d }),
+      el("i", { className: `calendar-mark${count ? "" : " empty"}` }));
+    button.onclick = () => selectDay(key);
+    cells.push(button);
   }
+  $("calendar-days").replaceChildren(...cells);
+  $("calendar-selected-title").textContent = formatDate(parseDate(selectedDate));
+  fill($("calendar-task-list"), tasksOn(selectedDate).map(t => createCard(t, selectedDate)), "Nenhuma atividade neste dia.");
+}
 
-  for (let day = 1; day <= daysInMonth; day++) {
-    const date = new Date(year, month, day);
-    const key = dateKey(date);
-    const dayTasks = tasks.filter(task => task.date === key);
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "calendar-day";
-    if (key === selectedDate) button.classList.add("selected");
-    if (key === todayKey) button.classList.add("today");
-    button.setAttribute("aria-label", `${day} de ${month + 1}, ${dayTasks.length} atividades`);
-    button.innerHTML = `<span>${day}</span>${dayTasks.length ? '<i class="calendar-mark"></i>' : '<i class="calendar-mark empty"></i>'}`;
-    button.addEventListener("click", () => {
-      selectedDate = key;
-      renderCalendar();
-      renderTasksInto("calendar-task-list", selectedDate, "calendar-selected-title");
-    });
-    grid.appendChild(button);
+function render() { renderHome(); renderCalendar(); }
+
+function openModal(task) {
+  $("task-form").reset();
+  editingId = task?.id || null;
+  $("modal-title").textContent = task ? "Editar atividade" : "Nova atividade";
+  $("task-date").value = task?.date || selectedDate;
+  if (task) {
+    for (const [field, value] of Object.entries({ title: task.title, start: task.startTime, end: task.endTime,
+      category: task.category, priority: task.priority, repeat: task.repeat, subtasks: (task.subtasks || []).join("\n") })) {
+      $(`task-${field}`).value = value || "";
+    }
   }
-  $("calendar-selected-title").textContent = `Atividades de ${formatDate(parseDate(selectedDate))}`;
-}
-
-function updateProgress() {
-  const total = tasks.length;
-  const completed = tasks.filter(task => task.completed).length;
-  const percentage = total ? Math.round((completed / total) * 100) : 0;
-  $("total-count").textContent = total;
-  $("progress-percent").textContent = `${percentage}%`;
-  $("progress-bar").style.width = `${percentage}%`;
-  $("progress-text").textContent = total ? `${completed} de ${total} atividades concluídas.` : "Vamos começar!";
-}
-
-function renderAll() {
-  renderWeek();
-  renderTasks();
-  renderCalendar();
-  renderTasksInto("calendar-task-list", selectedDate, "calendar-selected-title");
-}
-
-function openModal() {
-  editingId = null;
-  document.querySelector(".modal-heading h2").textContent = "Nova atividade";
-  document.querySelector(".save-button").textContent = "Salvar atividade";
-  $("task-date").value = selectedDate;
-  $("task-start").value = "";
-  $("task-end").value = "";
   $("task-modal").classList.add("open");
   $("task-title").focus();
 }
+const closeModal = () => $("task-modal").classList.remove("open");
 
-function editTask(task) {
-  openModal();
-  editingId = task.id;
-  document.querySelector(".modal-heading h2").textContent = "Editar atividade";
-  document.querySelector(".save-button").textContent = "Salvar alterações";
-  $("task-title").value = task.title;
-  $("task-date").value = task.date;
-  $("task-start").value = task.startTime || "";
-  $("task-end").value = task.endTime || "";
-  $("task-category").value = task.category;
-  $("task-priority").value = task.priority;
-}
-
-function closeModal() {
-  editingId = null;
-  $("task-modal").classList.remove("open");
-  $("task-form").reset();
-}
-
-function showView(view) {
-  const home = view === "home";
-  const calendar = view === "calendar";
-  $("home-view").hidden = !home;
-  $("calendar-view").hidden = !calendar;
-  if (home) {
-    renderWeek();
-    renderTasks();
-  }
-  document.querySelectorAll(".nav-item").forEach(button => {
-    button.classList.toggle("active", button.dataset.view === view);
-  });
-  if (view === "assistant") {
-    alert("O assistente com inteligência artificial será desenvolvido na versão 3.0.");
-    showView("home");
-  }
-  if (calendar) {
-    renderCalendar();
-    renderTasksInto("calendar-task-list", selectedDate, "calendar-selected-title");
-  }
-}
-
-$("enable-notifications").addEventListener("click", async () => {
-  const granted = await requestNotificationPermission();
-  await updateNotificationButton();
-  if (granted) {
-    await restoreReminders();
-    alert("Notificações ativadas. Os lembretes poderão ser recebidos no Android mesmo com o aplicativo fechado.");
-  } else {
-    alert("A permissão não foi concedida. Ative as notificações nas configurações do dispositivo.");
-  }
-});
-
-$("open-form").addEventListener("click", openModal);
-$("calendar-add").addEventListener("click", openModal);
-$("close-form").addEventListener("click", closeModal);
-$("task-modal").addEventListener("click", event => {
-  if (event.target === $("task-modal")) closeModal();
-});
-
-document.querySelectorAll(".nav-item").forEach(button => {
-  button.addEventListener("click", () => showView(button.dataset.view));
-});
-
-$("prev-month").addEventListener("click", () => {
-  monthCursor = new Date(monthCursor.getFullYear(), monthCursor.getMonth() - 1, 1);
-  renderCalendar();
-});
-$("next-month").addEventListener("click", () => {
-  monthCursor = new Date(monthCursor.getFullYear(), monthCursor.getMonth() + 1, 1);
-  renderCalendar();
-});
-
-$("task-form").addEventListener("submit", event => {
+$("task-form").onsubmit = event => {
   event.preventDefault();
-  const title = $("task-title").value.trim();
-  const date = $("task-date").value;
-  const startTime = $("task-start").value;
-  const endTime = $("task-end").value;
-  if (!title || !date) return;
-  if (startTime && endTime && endTime <= startTime) {
+  const fields = {
+    title: $("task-title").value.trim(), date: $("task-date").value,
+    startTime: $("task-start").value, endTime: $("task-end").value,
+    category: $("task-category").value, priority: $("task-priority").value,
+    repeat: $("task-repeat").value,
+    subtasks: [...new Set($("task-subtasks").value.split("\n").map(x => x.trim()).filter(Boolean))]
+  };
+  if (!fields.title || !fields.date) return;
+  if (fields.startTime && fields.endTime && fields.endTime <= fields.startTime) {
     alert("O horário de término precisa ser posterior ao horário de início.");
     return;
   }
+  let task = tasks.find(t => t.id === editingId);
+  if (task) Object.assign(task, fields);
+  else tasks.push(task = { id: Date.now().toString() + Math.random().toString(16).slice(2), ...fields, completed: false });
+  save(); closeModal();
+  selectDay(occursOn(task, selectedDate) ? selectedDate : task.date);
+};
 
-  const fields = {
-    title,
-    date,
-    startTime,
-    endTime,
-    category: $("task-category").value,
-    priority: $("task-priority").value
-  };
-  const existing = tasks.find(task => task.id === editingId);
-  if (existing) {
-    Object.assign(existing, fields);
-  } else {
-    tasks.push({
-      id: Date.now().toString() + Math.random().toString(16).slice(2),
-      ...fields,
-      completed: false
-    });
-  }
-
-  selectedDate = date;
-  monthCursor = new Date(parseDate(date).getFullYear(), parseDate(date).getMonth(), 1);
-  saveTasks();
-  closeModal();
-  renderAll();
-  const savedTask = tasks[tasks.length - 1];
-  if (savedTask.reminder !== "none") {
-    scheduleReminder(savedTask).then(success => {
-      if (!success) alert("A atividade foi salva, mas o lembrete não foi programado. Verifique a permissão e se o horário ainda está no futuro.");
-    });
-  }
+$("open-form").onclick = () => openModal();
+$("close-form").onclick = closeModal;
+$("task-modal").onclick = e => { if (e.target === $("task-modal")) closeModal(); };
+$("search").oninput = renderHome;
+$("filter-category").onchange = renderHome;
+document.querySelectorAll("[data-status]").forEach(b => b.onclick = () => {
+  status = b.dataset.status;
+  document.querySelectorAll("[data-status]").forEach(x => x.classList.toggle("active", x === b));
+  renderHome();
 });
-
-$("today-date").textContent = today.toLocaleDateString("pt-BR", {
-  weekday: "long", day: "numeric", month: "long"
+document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => {
+  $("home-view").hidden = b.dataset.view !== "home";
+  $("calendar-view").hidden = b.dataset.view !== "calendar";
+  document.querySelectorAll("[data-view]").forEach(x => x.classList.toggle("active", x === b));
 });
+$("prev-week").onclick = () => selectDay(dateKey(addDays(parseDate(selectedDate), -7)));
+$("next-week").onclick = () => selectDay(dateKey(addDays(parseDate(selectedDate), 7)));
+const moveMonth = n => { monthCursor = new Date(monthCursor.getFullYear(), monthCursor.getMonth() + n, 1); renderCalendar(); };
+$("prev-month").onclick = () => moveMonth(-1);
+$("next-month").onclick = () => moveMonth(1);
 
-renderAll();
-restoreReminders();
-updateNotificationButton();
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  $("theme-toggle").textContent = theme === "dark" ? "☀" : "☾";
+}
+setTheme(localStorage.getItem("iagenda_theme") || (window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+$("theme-toggle").onclick = () => {
+  const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  localStorage.setItem("iagenda_theme", theme);
+  setTheme(theme);
+};
+
+$("today-date").textContent = parseDate(todayKey).toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
+render();
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./service-worker.js")
-      .catch(error => console.error("Erro no Service Worker:", error));
-  });
+  window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js")
+    .catch(error => console.error("Erro no Service Worker:", error)));
 }
