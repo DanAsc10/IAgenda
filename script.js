@@ -1,7 +1,18 @@
 const $ = (id) => document.getElementById(id);
 
 // Mantém a mesma chave de armazenamento da versão 1.0 para preservar as tarefas existentes.
-let tasks = JSON.parse(localStorage.getItem("iagenda_tasks") || "[]");
+let tasks = [];
+const saved = localStorage.getItem("iagenda_tasks");
+try {
+  const data = JSON.parse(saved || "[]");
+  if (!Array.isArray(data)) throw new Error("Formato inválido");
+  tasks = data;
+} catch (error) {
+  // Guarda uma cópia antes que um novo salvamento substitua os dados.
+  localStorage.setItem("iagenda_tasks_backup", saved);
+  console.error("Não foi possível ler as tarefas:", error);
+}
+let editingId = null;
 let LocalNotifications = null;
 const notificationTimers = new Map();
 const today = new Date();
@@ -266,7 +277,14 @@ function createTaskCard(task) {
     }
   });
 
-  card.append(checkbox, info, priority, remove);
+  const edit = document.createElement("button");
+  edit.className = "delete-button";
+  edit.type = "button";
+  edit.textContent = "✎";
+  edit.setAttribute("aria-label", "Editar atividade");
+  edit.addEventListener("click", () => editTask(task));
+
+  card.append(checkbox, info, priority, edit, remove);
   return card;
 }
 
@@ -346,6 +364,9 @@ function renderAll() {
 }
 
 function openModal() {
+  editingId = null;
+  document.querySelector(".modal-heading h2").textContent = "Nova atividade";
+  document.querySelector(".save-button").textContent = "Salvar atividade";
   $("task-date").value = selectedDate;
   $("task-start").value = "";
   $("task-end").value = "";
@@ -353,7 +374,21 @@ function openModal() {
   $("task-title").focus();
 }
 
+function editTask(task) {
+  openModal();
+  editingId = task.id;
+  document.querySelector(".modal-heading h2").textContent = "Editar atividade";
+  document.querySelector(".save-button").textContent = "Salvar alterações";
+  $("task-title").value = task.title;
+  $("task-date").value = task.date;
+  $("task-start").value = task.startTime || "";
+  $("task-end").value = task.endTime || "";
+  $("task-category").value = task.category;
+  $("task-priority").value = task.priority;
+}
+
 function closeModal() {
+  editingId = null;
   $("task-modal").classList.remove("open");
   $("task-form").reset();
 }
@@ -363,6 +398,10 @@ function showView(view) {
   const calendar = view === "calendar";
   $("home-view").hidden = !home;
   $("calendar-view").hidden = !calendar;
+  if (home) {
+    renderWeek();
+    renderTasks();
+  }
   document.querySelectorAll(".nav-item").forEach(button => {
     button.classList.toggle("active", button.dataset.view === view);
   });
@@ -419,17 +458,24 @@ $("task-form").addEventListener("submit", event => {
     return;
   }
 
-  tasks.push({
-    id: Date.now().toString() + Math.random().toString(16).slice(2),
+  const fields = {
     title,
     date,
     startTime,
     endTime,
     category: $("task-category").value,
-    priority: $("task-priority").value,
-    reminder: $("task-reminder").value,
-    completed: false
-  });
+    priority: $("task-priority").value
+  };
+  const existing = tasks.find(task => task.id === editingId);
+  if (existing) {
+    Object.assign(existing, fields);
+  } else {
+    tasks.push({
+      id: Date.now().toString() + Math.random().toString(16).slice(2),
+      ...fields,
+      completed: false
+    });
+  }
 
   selectedDate = date;
   monthCursor = new Date(parseDate(date).getFullYear(), parseDate(date).getMonth(), 1);
