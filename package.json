@@ -1,15 +1,16 @@
 {
   "name": "iagenda",
-  "version": "2.1.0",
+  "version": "2.3.0",
   "private": true,
-  "description": "Agenda inteligente",
+  "description": "Agenda pessoal com autenticação e sincronização em nuvem",
   "scripts": {
-    "build:android": "npx cap sync android"
+    "build:web": "esbuild script.js --bundle --format=iife --target=es2020 --outfile=www/app.bundle.js",
+    "build:android": "npm run build:web && npx cap sync android"
   },
   "dependencies": {
     "@capacitor/core": "^8.0.0",
     "@capacitor/android": "^8.0.0",
-    "@capacitor/local-notifications": "^8.0.0"
+    "firebase": "^13.5.1"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.0.0",
